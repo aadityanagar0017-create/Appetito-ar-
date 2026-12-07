@@ -1,0 +1,1569 @@
+Important Gaps & Transparency Before You Run This
+
+Before using the code below, there are two critical gaps in the inputs and
+browser capabilities that I want to be completely transparent about:
+
+1.  Missing Attached Menu Image: Your prompt references "the attached restaurant
+    menu image", but no image was attached to your message. Because I cannot see
+    your restaurant's dishes, prices, descriptions, or visual plating, I could
+    not recreate your specific menu items. Instead, I built the system using 5
+    sample dishes across core categories (burger, pizza, pasta, ramen bowl,
+    beverage) plus a built-in Admin Menu & Dimension Editor so you can replace
+    them—or reply with your menu image/text and I will tailor every dish
+    directly.
+2.  Photorealistic Food Textures vs. Procedural 3D Models: True
+    studio-photographic 3D food realism (exact melted cheese pull, caramelized
+    grill marks, subsurface sauce sheen) cannot be synthesized purely in code
+    without real 3D assets. Those require photogrammetry / 3D scanning (e.g.,
+    Polycam, KIRI Engine, Luma AI, or Blender) exported as .glb (Android/Web)
+    and .usdz (Apple Quick Look).
+      - To ensure every dish is genuinely 3D and AR-ready immediately (no
+        fake 2D cards), the app below uses Three.js + GLTFExporter to build
+        physically scaled .glb 3D food models with procedural PBR textures as
+        working placeholders, and gives your restaurant administrator fields to
+        drop in real scanned .glb / .usdz URLs and fine-tune exact dimensions in
+        cm.
+
+Complete AR 3D Restaurant Menu (index.html)
+
+Save the code below as index.html and serve it over HTTPS (required by iOS
+Safari and Android Chrome for camera access and WebXR—e.g. npx serve, Netlify,
+Vercel, or GitHub Pages).
+
+What is included:
+
+  - QR-Code-First Mobile Luxury UI: Supports ?table=04 URL parameters and
+    includes a Table QR Code Generator modal (downloadable PNG).
+  - Strict Real-World Physical Scale (1 Three.js unit = 1 meter): Every 3D model
+    is normalized to its exact widthCm × depthCm × heightCm bounding box with
+    its base resting at y = 0 so it sits flush on the table.
+  - Dual AR Architecture:
+    1.  Native WebXR / Scene Viewer / Apple Quick Look (<model-viewer> v4.4.0):
+        Hardware plane detection on supported Android & iOS devices with
+        ar-scale="fixed" (locks true 1:1 physical size) or proportional resize.
+    2.  Live Camera Table AR (Three.js + getUserMedia): Fallback & instant
+        browser AR mode that opens the rear camera, lets customers tap to place
+        the dish on their table, drag to move, rotate 360°, proportionally
+        resize (0.60×–1.80×), adjust ambient table lighting, and casts realistic
+        ground shadows using THREE.ShadowMaterial.
+  - Restaurant Admin & Dimension Calibrator: Edit dish details, Veg/Non-Veg
+    status, exact cm dimensions, and swap in custom photo, .glb, and .usdz URLs
+    (persisted in localStorage).
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AURELIA • Augmented Reality 3D Bistro Menu</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Standalone @google/model-viewer (includes its own scoped Three.js to avoid collisions) -->
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js"></script>
+
+  <!-- QR Code Generator -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/lib/browser.min.js"></script>
+
+  <!-- Three.js Import Map for Procedural GLB Generation + Live Camera AR Fallback -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0c0b09;
+      --surface: #161410;
+      --surface-2: #1f1c16;
+      --border: rgba(212, 175, 55, 0.18);
+      --gold: #d4af37;
+      --gold-bright: #f0d37a;
+      --text: #f6f1e7;
+      --muted: #a69d8d;
+      --veg: #22c55e;
+      --nonveg: #ef4444;
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    h1, h2, h3, .serif { font-family: 'Cormorant Garamond', Georgia, serif; }
+
+    /* Header */
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      background: rgba(12, 11, 9, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 18px;
+    }
+    .topbar-inner {
+      max-width: 1200px; margin: 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .brand { display: flex; flex-direction: column; }
+    .brand-title {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 1.55rem; font-weight: 700; letter-spacing: 0.12em;
+      color: var(--gold-bright); line-height: 1;
+    }
+    .brand-sub {
+      font-size: 0.72rem; color: var(--muted); letter-spacing: 0.08em;
+      text-transform: uppercase; margin-top: 4px;
+    }
+    .top-actions { display: flex; gap: 8px; align-items: center; }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem; font-weight: 600;
+      cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.16s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:hover { border-color: var(--gold); }
+    .btn-gold {
+      background: linear-gradient(135deg, #d4af37, #b38728);
+      color: #110f0a; border: none; font-weight: 700;
+    }
+    .btn-gold:hover { filter: brightness(1.08); }
+
+    /* Hero Banner */
+    .hero {
+      max-width: 1200px; margin: 0 auto; padding: 26px 18px 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .hero-badge {
+      display: inline-flex; align-items: center; gap: 8px; width: fit-content;
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(212, 175, 55, 0.1);
+      border: 1px solid rgba(212, 175, 55, 0.28);
+      color: var(--gold-bright); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase;
+    }
+    .hero h1 { margin: 0; font-size: clamp(2rem, 5vw, 3rem); font-weight: 600; line-height: 1.05; }
+    .hero p { margin: 0; color: var(--muted); max-width: 65ch; font-size: 0.94rem; line-height: 1.5; }
+
+    /* Filters */
+    .controls-wrap {
+      max-width: 1200px; margin: 0 auto; padding: 10px 18px 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .filter-row {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    }
+    .pills {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none;
+    }
+    .pills::-webkit-scrollbar { display: none; }
+    .pill {
+      white-space: nowrap; padding: 8px 14px; border-radius: 999px;
+      background: var(--surface); border: 1px solid rgba(255,255,255,0.08);
+      color: var(--muted); font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .pill.active {
+      background: rgba(212, 175, 55, 0.16);
+      border-color: var(--gold); color: var(--gold-bright);
+    }
+
+    .search-diet { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .search-input {
+      background: var(--surface); border: 1px solid rgba(255,255,255,0.1);
+      color: var(--text); padding: 9px 14px; border-radius: 999px;
+      font-size: 0.85rem; outline: none; min-width: 210px;
+    }
+    .search-input:focus { border-color: var(--gold); }
+
+    /* Menu Grid */
+    .menu-grid {
+      max-width: 1200px; margin: 0 auto; padding: 4px 18px 80px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 20px;
+    }
+
+    .dish-card {
+      background: linear-gradient(180deg, var(--surface) 0%, #12100d 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      transition: transform 0.22s ease, border-color 0.22s ease;
+    }
+    .dish-card:hover { transform: translateY(-3px); border-color: rgba(212, 175, 55, 0.45); }
+
+    .dish-media {
+      position: relative; aspect-ratio: 16 / 10;
+      background: radial-gradient(circle at 50% 45%, #2a241b 0%, #12100c 75%);
+      overflow: hidden;
+    }
+    .dish-media img {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .dish-dim-badge {
+      position: absolute; bottom: 10px; left: 10px;
+      background: rgba(12, 11, 9, 0.82); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.14);
+      padding: 4px 10px; border-radius: 999px;
+      font-size: 0.72rem; color: #ece4d4;
+    }
+    .dish-ar-tag {
+      position: absolute; top: 10px; right: 10px;
+      background: rgba(212, 175, 55, 0.9); color: #110f0a;
+      padding: 4px 9px; border-radius: 999px;
+      font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em;
+    }
+
+    .dish-body {
+      padding: 16px; display: flex; flex-direction: column; gap: 10px; flex: 1;
+    }
+    .dish-head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    }
+    .dish-title-row { display: flex; align-items: center; gap: 8px; }
+    .diet-mark {
+      width: 15px; height: 15px; border-radius: 3px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1.5px solid var(--veg);
+    }
+    .diet-mark::after {
+      content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--veg);
+    }
+    .diet-mark.nonveg { border-color: var(--nonveg); }
+    .diet-mark.nonveg::after { background: var(--nonveg); }
+
+    .dish-name { margin: 0; font-size: 1.32rem; font-weight: 600; line-height: 1.15; }
+    .dish-price { font-weight: 700; font-size: 1.05rem; color: var(--gold-bright); white-space: nowrap; }
+    .dish-desc { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.48; flex: 1; }
+
+    .dish-actions {
+      display: flex; gap: 8px; margin-top: 6px;
+    }
+    .dish-actions .btn { flex: 1; padding: 11px 14px; }
+
+    /* Modal Shell */
+    .modal-overlay {
+      position: fixed; inset: 0; z-index: 100;
+      background: rgba(0, 0, 0, 0.86);
+      backdrop-filter: blur(10px);
+      display: none; flex-direction: column;
+    }
+    .modal-overlay.open { display: flex; }
+
+    .ar-modal-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px;
+      background: rgba(16, 14, 11, 0.94);
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .ar-modal-title h3 { margin: 0; font-size: 1.3rem; }
+    .ar-modal-title span { font-size: 0.76rem; color: var(--gold-bright); }
+
+    .mode-switch {
+      display: inline-flex; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 999px; padding: 3px;
+    }
+    .mode-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 7px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    }
+    .mode-btn.active { background: var(--gold); color: #110f0a; }
+
+    .ar-stage {
+      position: relative; flex: 1; overflow: hidden;
+      background: radial-gradient(circle at 50% 40%, #241f18 0%, #090806 85%);
+    }
+
+    model-viewer {
+      width: 100%; height: 100%;
+      --poster-color: transparent;
+      background: transparent;
+    }
+
+    /* Custom AR CTA inside model-viewer */
+    .native-ar-btn {
+      position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+      background: linear-gradient(135deg, #d4af37, #b38728);
+      color: #110f0a; border: none; border-radius: 999px;
+      padding: 13px 22px; font-size: 0.9rem; font-weight: 800;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.6);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+      z-index: 15; white-space: nowrap;
+    }
+
+    .studio-hud {
+      position: absolute; bottom: 16px; left: 16px; right: 16px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: none; z-index: 14;
+    }
+    .hud-chip {
+      pointer-events: auto;
+      background: rgba(16, 14, 11, 0.85); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 8px 12px; font-size: 0.78rem; color: var(--text);
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+
+    /* Live Camera AR Layer */
+    #camera-ar-pane {
+      position: absolute; inset: 0; display: none;
+    }
+    #camera-ar-pane.active { display: block; }
+    #camera-video {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      background: #0c0b09;
+    }
+    #camera-three-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none;
+    }
+    .cam-reticle-msg {
+      position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+      background: rgba(12, 11, 9, 0.8); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 8px 16px; font-size: 0.78rem; color: var(--gold-bright);
+      text-align: center; pointer-events: none; z-index: 5; max-width: 90%;
+    }
+    .cam-controls-bar {
+      position: absolute; bottom: 14px; left: 14px; right: 14px;
+      background: rgba(16, 14, 11, 0.88); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; z-index: 6;
+    }
+    .cam-btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+    .cam-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .slider-group { display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; color: var(--muted); }
+    .slider-group input[type="range"] { width: 100%; accent-color: var(--gold); }
+
+    /* Scale Grid Badge Overlay */
+    .dim-ruler-overlay {
+      position: absolute; top: 16px; left: 16px; z-index: 12;
+      background: rgba(12, 11, 9, 0.84); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 14px; font-size: 0.78rem; line-height: 1.5;
+      display: none;
+    }
+    .dim-ruler-overlay.visible { display: block; }
+
+    /* Admin Drawer & QR Modal */
+    .drawer-backdrop {
+      position: fixed; inset: 0; z-index: 120;
+      background: rgba(0, 0, 0, 0.72); display: none; justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer {
+      width: min(460px, 100%); height: 100%; overflow-y: auto;
+      background: var(--surface); border-left: 1px solid var(--border);
+      padding: 20px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .form-field { display: flex; flex-direction: column; gap: 5px; }
+    .form-field label { font-size: 0.76rem; color: var(--muted); font-weight: 600; }
+    .form-field input, .form-field textarea, .form-field select {
+      background: var(--bg); border: 1px solid rgba(255,255,255,0.12);
+      color: var(--text); border-radius: 10px; padding: 9px 11px;
+      font-size: 0.85rem; font-family: inherit;
+    }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .qr-card {
+      margin: auto; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 20px; padding: 24px; width: min(380px, 92vw);
+      display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
+    }
+    #qr-canvas { background: #fff; padding: 10px; border-radius: 12px; }
+
+    @media (max-width: 640px) {
+      .ar-modal-header { flex-wrap: wrap; }
+      .cam-sliders { grid-template-columns: 1fr; }
+      .brand-title { font-size: 1.3rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-title">AURELIA</div>
+        <div class="brand-sub" id="table-indicator">Live AR Bistro Menu • True 1:1 Scale</div>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="open-qr-btn" title="Generate Table QR Code">QR Code</button>
+        <button class="btn" id="open-admin-btn" title="Calibrate Sizes & 3D Assets">Admin / Size</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-badge">✦ Photometric 3D Menu • WebXR &amp; Quick Look Ready</div>
+    <h1 class="serif">See Every Dish on Your Table Before You Order.</h1>
+    <p>
+      Tap <strong>View in 3D / AR</strong> on any plate to inspect exact real-world dimensions, rotate 360°,
+      and project the dish directly onto your restaurant table through your phone camera.
+    </p>
+  </section>
+
+  <!-- Filters -->
+  <section class="controls-wrap">
+    <div class="filter-row">
+      <div class="pills" id="category-pills"></div>
+      <div class="search-diet">
+        <div class="pills" id="diet-pills">
+          <button class="pill active" data-diet="all">All</button>
+          <button class="pill" data-diet="veg">Veg</button>
+          <button class="pill" data-diet="nonveg">Non-Veg</button>
+        </div>
+        <input type="search" id="search-input" class="search-input" placeholder="Search dishes..." />
+      </div>
+    </div>
+  </section>
+
+  <!-- Menu Grid -->
+  <main class="menu-grid" id="menu-grid"></main>
+
+  <!-- 3D / AR Experience Modal -->
+  <div class="modal-overlay" id="ar-modal" aria-hidden="true">
+    <div class="ar-modal-header">
+      <div class="ar-modal-title">
+        <h3 class="serif" id="modal-dish-name">Dish</h3>
+        <span id="modal-dish-meta">Ø 0 cm • True Scale</span>
+      </div>
+
+      <div class="mode-switch">
+        <button class="mode-btn active" id="tab-studio-ar">3D &amp; Native AR</button>
+        <button class="mode-btn" id="tab-camera-ar">Live Camera Table</button>
+      </div>
+
+      <button class="btn" id="close-ar-modal">✕ Close</button>
+    </div>
+
+    <div class="ar-stage">
+      <!-- Real-world dimension readout -->
+      <div class="dim-ruler-overlay" id="dim-ruler-overlay"></div>
+
+      <!-- Mode 1: <model-viewer> (3D Orbit + WebXR + Scene Viewer + iOS Quick Look) -->
+      <model-viewer
+        id="mv-viewer"
+        ar
+        ar-modes="webxr scene-viewer quick-look"
+        ar-placement="floor"
+        ar-scale="fixed"
+        camera-controls
+        touch-action="pan-y"
+        shadow-intensity="1.35"
+        shadow-softness="0.85"
+        exposure="1.05"
+        environment-image="neutral"
+        alt="3D Dish Model"
+      >
+        <button slot="ar-button" class="native-ar-btn">
+          ⌖ Place on Table (WebXR / Quick Look)
+        </button>
+      </model-viewer>
+
+      <div class="studio-hud" id="studio-hud">
+        <button class="hud-chip" id="toggle-ruler-btn">📏 Dimensions</button>
+        <button class="hud-chip" id="toggle-ar-scale-btn">🔒 AR Scale: 1:1 Fixed</button>
+        <button class="hud-chip" id="switch-to-cam-btn">📷 Open Camera Table AR</button>
+      </div>
+
+      <!-- Mode 2: Live Camera + Three.js Plane Placement & Shadow Catcher -->
+      <div id="camera-ar-pane">
+        <video id="camera-video" autoplay playsinline muted></video>
+        <canvas id="camera-three-canvas"></canvas>
+        <div class="cam-reticle-msg" id="cam-status-msg">
+          Point camera at your table • Tap anywhere to place dish • Drag to move or rotate
+        </div>
+
+        <div class="cam-controls-bar">
+          <div class="cam-btn-row">
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-gold" id="cam-gesture-move">✥ Move on Table</button>
+              <button class="btn" id="cam-gesture-rotate">↻ Rotate 360°</button>
+            </div>
+            <button class="btn" id="cam-reset-btn">Reset 1.00× True Size</button>
+          </div>
+
+          <div class="cam-sliders">
+            <label class="slider-group">
+              <span>Proportional Size: <strong id="scale-readout">1.00× (True Size)</strong></span>
+              <input type="range" id="cam-scale-slider" min="0.6" max="1.8" step="0.02" value="1" />
+            </label>
+            <label class="slider-group">
+              <span>Table Lighting Match: <strong id="light-readout">1.15</strong></span>
+              <input type="range" id="cam-light-slider" min="0.4" max="2.2" step="0.05" value="1.15" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Restaurant Admin & Dimension Calibrator Drawer -->
+  <div class="drawer-backdrop" id="admin-backdrop">
+    <aside class="drawer">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 class="serif" style="margin:0; font-size:1.6rem;">Admin Size &amp; Asset Studio</h2>
+        <button class="btn" id="close-admin-btn">✕</button>
+      </div>
+      <p style="margin:0; font-size:0.8rem; color:var(--muted); line-height:1.45;">
+        Adjust real-world physical dimensions (cm) or attach photogrammetry <strong>.glb</strong> &amp; <strong>.usdz</strong> files exported from Polycam, KIRI Engine, or Blender.
+      </p>
+
+      <div class="form-field">
+        <label>Select Dish to Edit</label>
+        <select id="admin-dish-select"></select>
+      </div>
+
+      <div class="grid-2">
+        <div class="form-field">
+          <label>Dish Name</label>
+          <input type="text" id="adm-name" />
+        </div>
+        <div class="form-field">
+          <label>Price Display</label>
+          <input type="text" id="adm-price" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="form-field">
+          <label>Category</label>
+          <input type="text" id="adm-category" />
+        </div>
+        <div class="form-field">
+          <label>Dietary Type</label>
+          <select id="adm-veg">
+            <option value="true">Vegetarian</option>
+            <option value="false">Non-Vegetarian</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label>Description</label>
+        <textarea id="adm-desc" rows="2"></textarea>
+      </div>
+
+      <div class="grid-3">
+        <div class="form-field">
+          <label>Width / Ø (cm)</label>
+          <input type="number" step="0.5" min="3" max="100" id="adm-w" />
+        </div>
+        <div class="form-field">
+          <label>Depth (cm)</label>
+          <input type="number" step="0.5" min="3" max="100" id="adm-d" />
+        </div>
+        <div class="form-field">
+          <label>Height (cm)</label>
+          <input type="number" step="0.5" min="1" max="60" id="adm-h" />
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label>Custom Photo URL (optional — blank uses 3D studio render)</label>
+        <input type="url" id="adm-photo" placeholder="https://..." />
+      </div>
+      <div class="form-field">
+        <label>Custom Photorealistic .GLB Model URL (optional)</label>
+        <input type="url" id="adm-glb" placeholder="https://.../dish.glb" />
+      </div>
+      <div class="form-field">
+        <label>Custom iOS Quick Look .USDZ URL (optional)</label>
+        <input type="url" id="adm-usdz" placeholder="https://.../dish.usdz" />
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+        <button class="btn btn-gold" id="adm-save-btn" style="flex:1;">Save &amp; Rescale 3D</button>
+        <button class="btn" id="adm-add-btn">+ New Dish</button>
+        <button class="btn" id="adm-reset-btn">Reset Defaults</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Table QR Modal -->
+  <div class="drawer-backdrop" id="qr-backdrop">
+    <div class="qr-card">
+      <div style="display:flex; width:100%; justify-content:space-between; align-items:center;">
+        <h3 class="serif" style="margin:0; font-size:1.5rem;">Table QR Code</h3>
+        <button class="btn" id="close-qr-btn">✕</button>
+      </div>
+      <div class="form-field" style="width:100%; text-align:left;">
+        <label>Table Number</label>
+        <input type="text" id="qr-table-input" value="04" />
+      </div>
+      <canvas id="qr-canvas"></canvas>
+      <div id="qr-url-preview" style="font-size:0.72rem; color:var(--muted); word-break:break-all;"></div>
+      <button class="btn btn-gold" id="download-qr-btn" style="width:100%;">Download Table QR PNG</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+    /* =========================================================================
+       1. DISH CATALOG WITH REAL-WORLD PHYSICAL DIMENSIONS (CM)
+       ========================================================================= */
+    const STORAGE_KEY = 'aurelia_ar_menu_v1';
+
+    const DEFAULT_DISHES = [
+      {
+        id: 'wagyu-burger',
+        name: 'Wagyu Truffle Smash Burger',
+        category: 'Signature Plates',
+        price: '$24',
+        veg: false,
+        description: 'Double seared Wagyu patties, aged cheddar melt, charred brioche bun, pickled shallots, black truffle aioli on stoneware.',
+        widthCm: 22.0, depthCm: 22.0, heightCm: 11.0,
+        proceduralType: 'burger',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      },
+      {
+        id: 'margherita-pizza',
+        name: 'Neapolitan Margherita Pizza',
+        category: 'Artisan Pizza',
+        price: '$21',
+        veg: true,
+        description: '30 cm wood-fired sourdough crust, crushed San Marzano tomatoes, fior di latte mozzarella, fresh sweet basil & olive oil.',
+        widthCm: 30.0, depthCm: 30.0, heightCm: 3.2,
+        proceduralType: 'pizza',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      },
+      {
+        id: 'truffle-pasta',
+        name: 'Black Truffle Tagliatelle',
+        category: 'Handcrafted Pasta',
+        price: '$26',
+        veg: true,
+        description: 'Egg-yolk ribbon pasta emulsified in 36-month Parmigiano butter, shaved Périgord black truffle & micro-herbs.',
+        widthCm: 26.0, depthCm: 26.0, heightCm: 7.5,
+        proceduralType: 'pasta',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      },
+      {
+        id: 'tonkotsu-ramen',
+        name: '18-Hour Tonkotsu Ramen',
+        category: 'Bowls',
+        price: '$22',
+        veg: false,
+        description: 'Rich pork-bone broth, torched chashu belly, marinated ajitama egg, nori, scallions & handmade alkaline noodles.',
+        widthCm: 19.5, depthCm: 19.5, heightCm: 10.0,
+        proceduralType: 'ramen',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      },
+      {
+        id: 'mango-cooler',
+        name: 'Alphonso Mango Passion Cooler',
+        category: 'Craft Beverages',
+        price: '$11',
+        veg: true,
+        description: 'Cold-pressed Alphonso mango nectar, sparkling botanical soda, passionfruit pulp, crushed crystal ice & garden mint.',
+        widthCm: 7.8, depthCm: 7.8, heightCm: 16.5,
+        proceduralType: 'drink',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      }
+    ];
+
+    function loadDishes() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return structuredClone(DEFAULT_DISHES);
+    }
+
+    let dishes = loadDishes();
+    const generatedGlbCache = new Map(); // id -> blobUrl
+    const generatedThumbCache = new Map(); // id -> dataUrl
+
+    /* =========================================================================
+       2. PROCEDURAL PBR TEXTURES & REAL-SCALE 3D DISH BUILDER (1 UNIT = 1 METER)
+       ========================================================================= */
+    function makeCanvasTexture(size, painter) {
+      const c = document.createElement('canvas');
+      c.width = c.height = size;
+      const ctx = c.getContext('2d');
+      painter(ctx, size);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function noisePainter(baseHex, speckHex, count = 450, radius = 2.5) {
+      return (ctx, s) => {
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < count; i++) {
+          ctx.fillStyle = speckHex;
+          ctx.globalAlpha = 0.12 + Math.random() * 0.35;
+          ctx.beginPath();
+          ctx.arc(Math.random() * s, Math.random() * s, 0.6 + Math.random() * radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      };
+    }
+
+    function buildDishGroup(dish) {
+      const root = new THREE.Group();
+      root.name = dish.id;
+
+      const ceramicMat = new THREE.MeshStandardMaterial({
+        color: 0xf2eee7, roughness: 0.22, metalness: 0.03
+      });
+      const darkStoneMat = new THREE.MeshStandardMaterial({
+        map: makeCanvasTexture(256, noisePainter('#23201c', '#3d3730', 600, 2)),
+        roughness: 0.85, metalness: 0.05
+      });
+
+      if (dish.proceduralType === 'burger') {
+        // Stoneware plate
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.012, 48), darkStoneMat);
+        plate.position.y = 0.006;
+        root.add(plate);
+
+        const bunTex = makeCanvasTexture(256, noisePainter('#c87b35', '#8c4814', 700, 3));
+        const bunMat = new THREE.MeshStandardMaterial({ map: bunTex, roughness: 0.62 });
+        const pattyTex = makeCanvasTexture(256, noisePainter('#482416', '#1e0c07', 900, 4));
+        const pattyMat = new THREE.MeshStandardMaterial({ map: pattyTex, roughness: 0.82 });
+        const cheeseMat = new THREE.MeshStandardMaterial({ color: 0xf4b41a, roughness: 0.32 });
+        const lettuceMat = new THREE.MeshStandardMaterial({ color: 0x3b8c2a, roughness: 0.52 });
+        const tomatoMat = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.25 });
+
+        // Bottom bun
+        const botBun = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.018, 36), bunMat);
+        botBun.position.y = 0.021;
+        root.add(botBun);
+
+        // Patty 1 & Cheese 1
+        const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.016, 36), pattyMat);
+        p1.position.y = 0.038;
+        root.add(p1);
+
+        const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.004, 0.092), cheeseMat);
+        c1.position.y = 0.047; c1.rotation.y = 0.35;
+        root.add(c1);
+
+        // Patty 2 & Cheese 2
+        const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.059, 0.015, 36), pattyMat);
+        p2.position.y = 0.056;
+        root.add(p2);
+
+        const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.004, 0.088), cheeseMat);
+        c2.position.y = 0.064; c2.rotation.y = 0.9;
+        root.add(c2);
+
+        // Lettuce & Tomato
+        const lettuce = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.012, 10, 28), lettuceMat);
+        lettuce.rotation.x = Math.PI / 2; lettuce.scale.set(1.1, 1.1, 0.55); lettuce.position.y = 0.071;
+        root.add(lettuce);
+
+        const tom = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.007, 28), tomatoMat);
+        tom.position.y = 0.078;
+        root.add(tom);
+
+        // Top domed brioche bun
+        const topBun = new THREE.Mesh(
+          new THREE.SphereGeometry(0.059, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          bunMat
+        );
+        topBun.scale.set(1, 0.58, 1);
+        topBun.position.y = 0.08;
+        root.add(topBun);
+
+        // Sesame seeds
+        const seedMat = new THREE.MeshStandardMaterial({ color: 0xf7e7c4, roughness: 0.5 });
+        for (let i = 0; i < 26; i++) {
+          const a = i * 2.39996;
+          const r = 0.012 + (i / 26) * 0.036;
+          const seed = new THREE.Mesh(new THREE.SphereGeometry(0.0018, 6, 6), seedMat);
+          seed.scale.set(1.5, 0.6, 0.8);
+          seed.position.set(Math.cos(a) * r, 0.111 - (r * r) * 5.2, Math.sin(a) * r);
+          root.add(seed);
+        }
+      } else if (dish.proceduralType === 'pizza') {
+        // Wood peel board
+        const woodTex = makeCanvasTexture(256, noisePainter('#6b4423', '#3f240e', 500, 3));
+        const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72 });
+        const board = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.008, 48), woodMat);
+        board.position.y = 0.004;
+        root.add(board);
+
+        const crustTex = makeCanvasTexture(256, noisePainter('#d9a362', '#3a210d', 650, 4.5));
+        const crustMat = new THREE.MeshStandardMaterial({ map: crustTex, roughness: 0.76 });
+        // Base & puffed Neapolitan rim
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.142, 0.007, 48), crustMat);
+        base.position.y = 0.011;
+        root.add(base);
+
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.013, 18, 56), crustMat);
+        rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1, 0.85); rim.position.y = 0.018;
+        root.add(rim);
+
+        // San Marzano tomato sauce
+        const sauceMat = new THREE.MeshStandardMaterial({ color: 0xb72419, roughness: 0.24 });
+        const sauce = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.003, 48), sauceMat);
+        sauce.position.y = 0.0155;
+        root.add(sauce);
+
+        // Fior di latte mozzarella medallions & basil leaves
+        const mozzMat = new THREE.MeshStandardMaterial({ color: 0xf9f5e8, roughness: 0.34 });
+        const basilMat = new THREE.MeshStandardMaterial({ color: 0x2b7a2b, roughness: 0.48 });
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2 + 0.2;
+          const rad = i % 2 === 0 ? 0.084 : 0.044;
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.004, 20), mozzMat);
+          m.position.set(Math.cos(a) * rad, 0.018, Math.sin(a) * rad);
+          root.add(m);
+
+          if (i % 2 === 0) {
+            const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), basilMat);
+            leaf.scale.set(1.3, 0.18, 0.8);
+            leaf.rotation.y = a;
+            leaf.position.set(Math.cos(a + 0.2) * (rad - 0.01), 0.021, Math.sin(a + 0.2) * (rad - 0.01));
+            root.add(leaf);
+          }
+        }
+      } else if (dish.proceduralType === 'pasta') {
+        // Wide-rimmed Italian pasta bowl
+        const bowlOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.065, 0.048, 48), ceramicMat);
+        bowlOuter.position.y = 0.024;
+        root.add(bowlOuter);
+
+        // Pasta ribbons nest
+        const pastaMat = new THREE.MeshStandardMaterial({ color: 0xebb74e, roughness: 0.36 });
+        for (let i = 0; i < 6; i++) {
+          const coil = new THREE.Mesh(new THREE.TorusKnotGeometry(0.032 - i * 0.003, 0.0055, 64, 8, 2, 3), pastaMat);
+          coil.rotation.x = Math.PI / 2;
+          coil.rotation.z = i * 0.6;
+          coil.scale.set(1.25, 1.25, 0.45);
+          coil.position.y = 0.046 + i * 0.003;
+          root.add(coil);
+        }
+
+        // Shaved black truffle & herbs
+        const truffleMat = new THREE.MeshStandardMaterial({ color: 0x1b1715, roughness: 0.7 });
+        for (let i = 0; i < 9; i++) {
+          const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.0015, 10), truffleMat);
+          sh.position.set((Math.random() - 0.5) * 0.07, 0.064 + Math.random() * 0.008, (Math.random() - 0.5) * 0.07);
+          sh.rotation.set(Math.random(), Math.random(), Math.random());
+          root.add(sh);
+        }
+      } else if (dish.proceduralType === 'ramen') {
+        // Deep Japanese ceramic ramen bowl
+        const ramenBowlMat = new THREE.MeshStandardMaterial({ color: 0x1e1d20, roughness: 0.28 });
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.097, 0.052, 0.088, 48), ramenBowlMat);
+        bowl.position.y = 0.044;
+        root.add(bowl);
+
+        // Broth surface
+        const brothMat = new THREE.MeshStandardMaterial({ color: 0xc98b44, roughness: 0.14 });
+        const broth = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.004, 44), brothMat);
+        broth.position.y = 0.078;
+        root.add(broth);
+
+        // Chashu pork slices
+        const porkMat = new THREE.MeshStandardMaterial({ color: 0xa65336, roughness: 0.48 });
+        for (let i = 0; i < 2; i++) {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.006, 24), porkMat);
+          p.position.set(-0.028 + i * 0.025, 0.082, -0.022);
+          p.rotation.x = 0.2;
+          root.add(p);
+        }
+
+        // Ajitama egg halves
+        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf7f2e7, roughness: 0.3 });
+        const yolkMat = new THREE.MeshStandardMaterial({ color: 0xf28705, roughness: 0.22 });
+        const egg = new THREE.Mesh(new THREE.SphereGeometry(0.021, 20, 16), whiteMat);
+        egg.scale.set(1.2, 0.45, 0.9);
+        egg.position.set(0.036, 0.082, 0.015);
+        root.add(egg);
+
+        const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.011, 16, 12), yolkMat);
+        yolk.scale.set(1, 0.45, 1);
+        yolk.position.set(0.036, 0.088, 0.015);
+        root.add(yolk);
+
+        // Nori sheet & chopsticks
+        const noriMat = new THREE.MeshStandardMaterial({ color: 0x162418, roughness: 0.78 });
+        const nori = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.034, 0.002), noriMat);
+        nori.position.set(-0.045, 0.09, -0.048);
+        nori.rotation.y = 0.45;
+        root.add(nori);
+
+        const chopMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.55 });
+        for (let i = 0; i < 2; i++) {
+          const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.0032, 0.21, 10), chopMat);
+          stick.rotation.z = Math.PI / 2;
+          stick.rotation.y = 0.22 + i * 0.04;
+          stick.position.set(0.01, 0.093, 0.068 + i * 0.012);
+          root.add(stick);
+        }
+      } else {
+        // Tall Crystal Highball Glass + Alphonso Mango Cooler
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff, roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.35
+        });
+        const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.034, 0.155, 36), glassMat);
+        glass.position.y = 0.0775;
+        root.add(glass);
+
+        const juiceMat = new THREE.MeshStandardMaterial({ color: 0xf7981d, roughness: 0.16 });
+        const juice = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.031, 0.125, 36), juiceMat);
+        juice.position.y = 0.068;
+        root.add(juice);
+
+        // Ice cubes
+        const iceMat = new THREE.MeshStandardMaterial({
+          color: 0xe6f7ff, roughness: 0.12, transparent: true, opacity: 0.65
+        });
+        for (let i = 0; i < 3; i++) {
+          const ice = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.02), iceMat);
+          ice.position.set((i - 1) * 0.012, 0.132, (i % 2 ? 0.01 : -0.01));
+          ice.rotation.set(0.4 * i, 0.6 * i, 0.2);
+          root.add(ice);
+        }
+
+        // Mint garnish + straw
+        const mintMat = new THREE.MeshStandardMaterial({ color: 0x228b22, roughness: 0.5 });
+        const mint = new THREE.Mesh(new THREE.SphereGeometry(0.013, 12, 10), mintMat);
+        mint.scale.set(1.3, 0.3, 0.9);
+        mint.position.set(-0.012, 0.145, 0.012);
+        root.add(mint);
+
+        const strawMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.85, roughness: 0.22 });
+        const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.19, 12), strawMat);
+        straw.position.set(0.014, 0.1, 0);
+        straw.rotation.z = -0.14;
+        root.add(straw);
+      }
+
+      // Normalize to exact real-world dimensions in meters & place bottom flush at y = 0
+      rescaleGroupToCm(root, dish.widthCm, dish.heightCm, dish.depthCm);
+      return root;
+    }
+
+    function rescaleGroupToCm(group, widthCm, heightCm, depthCm) {
+      group.scale.set(1, 1, 1);
+      group.position.set(0, 0, 0);
+      group.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(group);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+
+      const targetW = Math.max(0.02, Number(widthCm) / 100);
+      const targetH = Math.max(0.01, Number(heightCm) / 100);
+      const targetD = Math.max(0.02, Number(depthCm) / 100);
+
+      // Preserve aspect or match configured bounds cleanly
+      group.scale.set(
+        targetW / (size.x || 0.1),
+        targetH / (size.y || 0.1),
+        targetD / (size.z || 0.1)
+      );
+      group.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(group);
+      const center = new THREE.Vector3();
+      scaledBox.getCenter(center);
+
+      // Center XZ at origin and rest bottom on y = 0 (tabletop plane)
+      group.position.set(-center.x, -scaledBox.min.y, -center.z);
+      group.updateMatrixWorld(true);
+    }
+
+    /* =========================================================================
+       3. GLB EXPORTER + OFF-SCREEN STUDIO THUMBNAIL RENDERER
+       ========================================================================= */
+    const exporter = new GLTFExporter();
+
+    async function ensureGlbForDish(dish) {
+      if (dish.glbUrl && dish.glbUrl.trim()) return dish.glbUrl.trim();
+      if (generatedGlbCache.has(dish.id)) return generatedGlbCache.get(dish.id);
+
+      const scene = new THREE.Scene();
+      scene.add(buildDishGroup(dish));
+
+      const buffer = await exporter.parseAsync(scene, { binary: true });
+      const blob = new Blob([buffer], { type: 'model/gltf-binary' });
+      const url = URL.createObjectURL(blob);
+      generatedGlbCache.set(dish.id, url);
+      return url;
+    }
+
+    // Shared tiny offscreen renderer to generate crisp studio thumbnails for procedural dishes
+    const thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    thumbRenderer.setSize(480, 300);
+    thumbRenderer.shadowMap.enabled = true;
+
+    function renderStudioThumbnail(dish) {
+      if (dish.photoUrl && dish.photoUrl.trim()) return dish.photoUrl.trim();
+      if (generatedThumbCache.has(dish.id)) return generatedThumbCache.get(dish.id);
+
+      const scene = new THREE.Scene();
+      const group = buildDishGroup(dish);
+      group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      scene.add(group);
+
+      // Subtle shadow floor
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.ShadowMaterial({ opacity: 0.42 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      scene.add(new THREE.HemisphereLight(0xfff6e5, 0x2c241b, 1.3));
+      const key = new THREE.DirectionalLight(0xfff1d6, 2.1);
+      key.position.set(0.35, 0.55, 0.35);
+      key.castShadow = true;
+      scene.add(key);
+
+      const maxDim = Math.max(dish.widthCm, dish.depthCm, dish.heightCm) / 100;
+      const cam = new THREE.PerspectiveCamera(34, 480 / 300, 0.01, 10);
+      cam.position.set(maxDim * 1.15, maxDim * 0.95, maxDim * 1.35);
+      cam.lookAt(0, (dish.heightCm / 100) * 0.4, 0);
+
+      thumbRenderer.render(scene, cam);
+      const dataUrl = thumbRenderer.domElement.toDataURL('image/png');
+      generatedThumbCache.set(dish.id, dataUrl);
+      return dataUrl;
+    }
+
+    /* =========================================================================
+       4. MENU RENDERING & FILTERING
+       ========================================================================= */
+    let activeCategory = 'All';
+    let activeDiet = 'all';
+    let searchQuery = '';
+
+    const menuGrid = document.getElementById('menu-grid');
+    const categoryPillsEl = document.getElementById('category-pills');
+
+    function renderCategories() {
+      const cats = ['All', ...new Set(dishes.map(d => d.category))];
+      categoryPillsEl.innerHTML = cats.map(c =>
+        `<button class="pill ${c === activeCategory ? 'active' : ''}" data-cat="${c}">${c}</button>`
+      ).join('');
+    }
+
+    function renderMenu() {
+      const filtered = dishes.filter(d => {
+        if (activeCategory !== 'All' && d.category !== activeCategory) return false;
+        if (activeDiet === 'veg' && !d.veg) return false;
+        if (activeDiet === 'nonveg' && d.veg) return false;
+        if (searchQuery && !`${d.name} ${d.description}`.toLowerCase().includes(searchQuery)) return false;
+        return true;
+      });
+
+      menuGrid.innerHTML = filtered.map(d => {
+        const imgSrc = renderStudioThumbnail(d);
+        return `
+          <article class="dish-card">
+            <div class="dish-media">
+              <img src="${imgSrc}" alt="${d.name}" loading="lazy" />
+              <span class="dish-ar-tag">3D • AR</span>
+              <span class="dish-dim-badge">Ø ${d.widthCm} × ${d.depthCm} × H ${d.heightCm} cm</span>
+            </div>
+            <div class="dish-body">
+              <div class="dish-head">
+                <div class="dish-title-row">
+                  <span class="diet-mark ${d.veg ? '' : 'nonveg'}" title="${d.veg ? 'Vegetarian' : 'Non-Vegetarian'}"></span>
+                  <h3 class="dish-name serif">${d.name}</h3>
+                </div>
+                <div class="dish-price">${d.price}</div>
+              </div>
+              <p class="dish-desc">${d.description}</p>
+              <div class="dish-actions">
+                <button class="btn btn-gold" data-view-dish="${d.id}">
+                  ⌖ View in 3D / AR
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('') || `<p style="color:var(--muted); grid-column:1/-1;">No dishes match your filter.</p>`;
+    }
+
+    categoryPillsEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cat]');
+      if (!btn) return;
+      activeCategory = btn.dataset.cat;
+      renderCategories();
+      renderMenu();
+    });
+
+    document.getElementById('diet-pills').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-diet]');
+      if (!btn) return;
+      document.querySelectorAll('#diet-pills .pill').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      activeDiet = btn.dataset.diet;
+      renderMenu();
+    });
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      searchQuery = e.target.value.trim().toLowerCase();
+      renderMenu();
+    });
+
+    /* =========================================================================
+       5. 3D STUDIO + NATIVE AR + LIVE CAMERA TABLE AR MODAL
+       ========================================================================= */
+    const arModal = document.getElementById('ar-modal');
+    const mvViewer = document.getElementById('mv-viewer');
+    const studioHud = document.getElementById('studio-hud');
+    const rulerOverlay = document.getElementById('dim-ruler-overlay');
+    const camPane = document.getElementById('camera-ar-pane');
+    const camVideo = document.getElementById('camera-video');
+    const camCanvas = document.getElementById('camera-three-canvas');
+
+    let currentDish = null;
+    let arScaleLocked = true;
+
+    async function openDishArModal(dishId) {
+      currentDish = dishes.find(d => d.id === dishId);
+      if (!currentDish) return;
+
+      document.getElementById('modal-dish-name').textContent = currentDish.name;
+      document.getElementById('modal-dish-meta').textContent =
+        `Physical Size: ${currentDish.widthCm} × ${currentDish.depthCm} × ${currentDish.heightCm} cm`;
+
+      rulerOverlay.innerHTML = `
+        <strong>True Physical Proportions</strong><br/>
+        Width: ${currentDish.widthCm} cm (${(currentDish.widthCm / 100).toFixed(3)} m)<br/>
+        Depth: ${currentDish.depthCm} cm (${(currentDish.depthCm / 100).toFixed(3)} m)<br/>
+        Height: ${currentDish.heightCm} cm (${(currentDish.heightCm / 100).toFixed(3)} m)
+      `;
+
+      arModal.classList.add('open');
+      arModal.setAttribute('aria-hidden', 'false');
+      switchModalTab('studio');
+
+      const glbUrl = await ensureGlbForDish(currentDish);
+      mvViewer.src = glbUrl;
+      if (currentDish.usdzUrl && currentDish.usdzUrl.trim()) {
+        mvViewer.setAttribute('ios-src', currentDish.usdzUrl.trim());
+      } else {
+        mvViewer.removeAttribute('ios-src'); // model-viewer v4 auto-generates USDZ for Quick Look
+      }
+    }
+
+    menuGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-view-dish]');
+      if (btn) openDishArModal(btn.dataset.viewDish);
+    });
+
+    document.getElementById('toggle-ruler-btn').addEventListener('click', () => {
+      rulerOverlay.classList.toggle('visible');
+    });
+
+    document.getElementById('toggle-ar-scale-btn').addEventListener('click', (e) => {
+      arScaleLocked = !arScaleLocked;
+      mvViewer.setAttribute('ar-scale', arScaleLocked ? 'fixed' : 'auto');
+      e.currentTarget.textContent = arScaleLocked ? '🔒 AR Scale: 1:1 Fixed' : '⤢ AR Scale: Proportional Resize';
+    });
+
+    function switchModalTab(mode) {
+      const isCam = mode === 'camera';
+      document.getElementById('tab-studio-ar').classList.toggle('active', !isCam);
+      document.getElementById('tab-camera-ar').classList.toggle('active', isCam);
+      mvViewer.style.display = isCam ? 'none' : 'block';
+      studioHud.style.display = isCam ? 'none' : 'flex';
+      camPane.classList.toggle('active', isCam);
+
+      if (isCam) {
+        startCameraTableAR();
+      } else {
+        stopCameraTableAR();
+      }
+    }
+
+    document.getElementById('tab-studio-ar').addEventListener('click', () => switchModalTab('studio'));
+    document.getElementById('tab-camera-ar').addEventListener('click', () => switchModalTab('camera'));
+    document.getElementById('switch-to-cam-btn').addEventListener('click', () => switchModalTab('camera'));
+    document.getElementById('close-ar-modal').addEventListener('click', () => {
+      stopCameraTableAR();
+      arModal.classList.remove('open');
+      arModal.setAttribute('aria-hidden', 'true');
+    });
+
+    /* =========================================================================
+       6. LIVE CAMERA TABLE AR ENGINE (THREE.JS + GETUSERMEDIA + SHADOW CATCHER)
+       ========================================================================= */
+    let camStream = null;
+    let camRenderer = null;
+    let camScene = null;
+    let camCamera = null;
+    let camDishWrapper = null;
+    let camKeyLight = null;
+    let camAnimId = null;
+    let gestureMode = 'move'; // 'move' | 'rotate'
+    let camScaleMultiplier = 1.0;
+
+    async function startCameraTableAR() {
+      const statusMsg = document.getElementById('cam-status-msg');
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        camVideo.srcObject = camStream;
+        statusMsg.textContent = 'Camera active • Tap table to place • Drag to move or rotate 360°';
+      } catch (err) {
+        statusMsg.textContent = 'Camera unavailable or denied — using dark table backdrop (drag & rotate still active).';
+      }
+
+      initCameraThreeScene();
+    }
+
+    function stopCameraTableAR() {
+      if (camAnimId) cancelAnimationFrame(camAnimId);
+      camAnimId = null;
+      if (camStream) {
+        camStream.getTracks().forEach(t => t.stop());
+        camStream = null;
+      }
+      camVideo.srcObject = null;
+    }
+
+    function initCameraThreeScene() {
+      const w = camPane.clientWidth || window.innerWidth;
+      const h = camPane.clientHeight || window.innerHeight;
+
+      if (!camRenderer) {
+        camRenderer = new THREE.WebGLRenderer({ canvas: camCanvas, alpha: true, antialias: true });
+        camRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        camRenderer.shadowMap.enabled = true;
+        camRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      }
+      camRenderer.setSize(w, h);
+
+      camScene = new THREE.Scene();
+      camCamera = new THREE.PerspectiveCamera(46, w / h, 0.02, 10);
+      // Assume customer holds phone ~45cm above and ~55cm back from table center
+      camCamera.position.set(0, 0.42, 0.55);
+      camCamera.lookAt(0, 0.04, 0);
+
+      camScene.add(new THREE.HemisphereLight(0xfff8eb, 0x3b3228, 1.15));
+      camKeyLight = new THREE.DirectionalLight(0xfff2dc, 1.8);
+      camKeyLight.position.set(0.45, 0.95, 0.55);
+      camKeyLight.castShadow = true;
+      camKeyLight.shadow.mapSize.set(1024, 1024);
+      camKeyLight.shadow.camera.near = 0.1;
+      camKeyLight.shadow.camera.far = 3;
+      const d = 0.55;
+      camKeyLight.shadow.camera.left = -d;
+      camKeyLight.shadow.camera.right = d;
+      camKeyLight.shadow.camera.top = d;
+      camKeyLight.shadow.camera.bottom = -d;
+      camScene.add(camKeyLight);
+
+      // Transparent shadow-catcher tabletop plane at y = 0
+      const shadowPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(3, 3),
+        new THREE.ShadowMaterial({ opacity: 0.48 })
+      );
+      shadowPlane.rotation.x = -Math.PI / 2;
+      shadowPlane.receiveShadow = true;
+      camScene.add(shadowPlane);
+
+      camDishWrapper = new THREE.Group();
+      const dishModel = buildDishGroup(currentDish);
+      dishModel.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      camDishWrapper.add(dishModel);
+      camScaleMultiplier = 1.0;
+      document.getElementById('cam-scale-slider').value = '1';
+      document.getElementById('scale-readout').textContent = '1.00× (True Size)';
+      camScene.add(camDishWrapper);
+
+      const renderLoop = () => {
+        camAnimId = requestAnimationFrame(renderLoop);
+        camRenderer.render(camScene, camCamera);
+      };
+      renderLoop();
+    }
+
+    // Raycast tap/drag onto virtual table plane (y = 0)
+    const raycaster = new THREE.Raycaster();
+    const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPoint = new THREE.Vector3();
+    let isDragging = false;
+    let lastX = 0;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+
+    function getPointerNdc(clientX, clientY) {
+      const rect = camCanvas.getBoundingClientRect();
+      return new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+    }
+
+    camCanvas.addEventListener('pointerdown', (e) => {
+      if (!camDishWrapper) return;
+      isDragging = true;
+      lastX = e.clientX;
+      if (gestureMode === 'move') {
+        raycaster.setFromCamera(getPointerNdc(e.clientX, e.clientY), camCamera);
+        if (raycaster.ray.intersectPlane(tablePlane, hitPoint)) {
+          camDishWrapper.position.x = THREE.MathUtils.clamp(hitPoint.x, -0.55, 0.55);
+          camDishWrapper.position.z = THREE.MathUtils.clamp(hitPoint.z, -0.55, 0.35);
+        }
+      }
+    });
+
+    camCanvas.addEventListener('pointermove', (e) => {
+      if (!isDragging || !camDishWrapper) return;
+      if (gestureMode === 'move') {
+        raycaster.setFromCamera(getPointerNdc(e.clientX, e.clientY), camCamera);
+        if (raycaster.ray.intersectPlane(tablePlane, hitPoint)) {
+          camDishWrapper.position.x = THREE.MathUtils.clamp(hitPoint.x, -0.55, 0.55);
+          camDishWrapper.position.z = THREE.MathUtils.clamp(hitPoint.z, -0.55, 0.35);
+        }
+      } else {
+        const dx = e.clientX - lastX;
+        camDishWrapper.rotation.y += dx * 0.015;
+        lastX = e.clientX;
+      }
+    });
+
+    window.addEventListener('pointerup', () => { isDragging = false; });
+
+    // Pinch-to-zoom maintaining exact proportional aspect ratio
+    camCanvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartScale = camScaleMultiplier;
+      }
+    }, { passive: true });
+
+    camCanvas.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && pinchStartDist > 0 && camDishWrapper) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const factor = Math.hypot(dx, dy) / pinchStartDist;
+        applyProportionalScale(THREE.MathUtils.clamp(pinchStartScale * factor, 0.6, 1.8));
+      }
+    }, { passive: true });
+
+    function applyProportionalScale(val) {
+      camScaleMultiplier = val;
+      if (camDishWrapper) camDishWrapper.scale.set(val, val, val);
+      document.getElementById('cam-scale-slider').value = val.toFixed(2);
+      document.getElementById('scale-readout').textContent =
+        Math.abs(val - 1) < 0.02 ? '1.00× (True Size)' : `${val.toFixed(2)}× Proportional`;
+    }
+
+    document.getElementById('cam-scale-slider').addEventListener('input', (e) => {
+      applyProportionalScale(parseFloat(e.target.value));
+    });
+    document.getElementById('cam-light-slider').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      document.getElementById('light-readout').textContent = v.toFixed(2);
+      if (camKeyLight) camKeyLight.intensity = v * 1.55;
+    });
+    document.getElementById('cam-reset-btn').addEventListener('click', () => {
+      if (camDishWrapper) {
+        camDishWrapper.position.set(0, 0, 0);
+        camDishWrapper.rotation.set(0, 0, 0);
+      }
+      applyProportionalScale(1.0);
+    });
+
+    document.getElementById('cam-gesture-move').addEventListener('click', () => {
+      gestureMode = 'move';
+      document.getElementById('cam-gesture-move').classList.add('btn-gold');
+      document.getElementById('cam-gesture-rotate').classList.remove('btn-gold');
+    });
+    document.getElementById('cam-gesture-rotate').addEventListener('click', () => {
+      gestureMode = 'rotate';
+      document.getElementById('cam-gesture-rotate').classList.add('btn-gold');
+      document.getElementById('cam-gesture-move').classList.remove('btn-gold');
+    });
+
+    /* =========================================================================
+       7. ADMIN DIMENSION & ASSET CALIBRATOR
+       ========================================================================= */
+    const adminBackdrop = document.getElementById('admin-backdrop');
+    const dishSelect = document.getElementById('admin-dish-select');
+
+    function populateAdminSelect(selectedId) {
+      dishSelect.innerHTML = dishes.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+      if (selectedId) dishSelect.value = selectedId;
+      loadDishIntoAdminForm(dishSelect.value);
+    }
+
+    function loadDishIntoAdminForm(id) {
+      const d = dishes.find(x => x.id === id);
+      if (!d) return;
+      document.getElementById('adm-name').value = d.name;
+      document.getElementById('adm-price').value = d.price;
+      document.getElementById('adm-category').value = d.category;
+      document.getElementById('adm-veg').value = String(d.veg);
+      document.getElementById('adm-desc').value = d.description;
+      document.getElementById('adm-w').value = d.widthCm;
+      document.getElementById('adm-d').value = d.depthCm;
+      document.getElementById('adm-h').value = d.heightCm;
+      document.getElementById('adm-photo').value = d.photoUrl || '';
+      document.getElementById('adm-glb').value = d.glbUrl || '';
+      document.getElementById('adm-usdz').value = d.usdzUrl || '';
+    }
+
+    dishSelect.addEventListener('change', (e) => loadDishIntoAdminForm(e.target.value));
+    document.getElementById('open-admin-btn').addEventListener('click', () => {
+      populateAdminSelect(dishes[0]?.id);
+      adminBackdrop.classList.add('open');
+    });
+    document.getElementById('close-admin-btn').addEventListener('click', () => adminBackdrop.classList.remove('open'));
+
+    document.getElementById('adm-save-btn').addEventListener('click', () => {
+      const d = dishes.find(x => x.id === dishSelect.value);
+      if (!d) return;
+      d.name = document.getElementById('adm-name').value.trim() || d.name;
+      d.price = document.getElementById('adm-price').value.trim() || d.price;
+      d.category = document.getElementById('adm-category').value.trim() || d.category;
+      d.veg = document.getElementById('adm-veg').value === 'true';
+      d.description = document.getElementById('adm-desc').value.trim();
+      d.widthCm = parseFloat(document.getElementById('adm-w').value) || d.widthCm;
+      d.depthCm = parseFloat(document.getElementById('adm-d').value) || d.depthCm;
+      d.heightCm = parseFloat(document.getElementById('adm-h').value) || d.heightCm;
+      d.photoUrl = document.getElementById('adm-photo').value.trim();
+      d.glbUrl = document.getElementById('adm-glb').value.trim();
+      d.usdzUrl = document.getElementById('adm-usdz').value.trim();
+
+      // Invalidate cached GLB/thumb so new dimensions regenerate immediately
+      generatedGlbCache.delete(d.id);
+      generatedThumbCache.delete(d.id);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(dishes));
+      renderCategories();
+      renderMenu();
+      populateAdminSelect(d.id);
+      adminBackdrop.classList.remove('open');
+    });
+
+    document.getElementById('adm-add-btn').addEventListener('click', () => {
+      const newDish = {
+        id: 'dish-' + Date.now(),
+        name: 'New Chef Special',
+        category: 'Signature Plates',
+        price: '$19',
+        veg: true,
+        description: 'Attach a custom .glb/.usdz scan and set exact cm dimensions.',
+        widthCm: 24, depthCm: 24, heightCm: 7,
+        proceduralType: 'pasta',
+        photoUrl: '', glbUrl: '', usdzUrl: ''
+      };
+      dishes.push(newDish);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(dishes));
+      renderCategories();
+      renderMenu();
+      populateAdminSelect(newDish.id);
+    });
+
+    document.getElementById('adm-reset-btn').addEventListener('click', () => {
+      localStorage.removeItem(STORAGE_KEY);
+      dishes = structuredClone(DEFAULT_DISHES);
+      generatedGlbCache.clear();
+      generatedThumbCache.clear();
+      renderCategories();
+      renderMenu();
+      populateAdminSelect(dishes[0].id);
+    });
+
+    /* =========================================================================
+       8. QR CODE TABLE DEEP-LINKING & GENERATOR
+       ========================================================================= */
+    const params = new URLSearchParams(window.location.search);
+    const tableParam = params.get('table');
+    if (tableParam) {
+      document.getElementById('table-indicator').textContent = `Table ${tableParam} • Live AR Bistro Menu`;
+      document.getElementById('qr-table-input').value = tableParam;
+    }
+
+    const qrBackdrop = document.getElementById('qr-backdrop');
+    const qrCanvas = document.getElementById('qr-canvas');
+
+    function updateQr() {
+      const t = document.getElementById('qr-table-input').value.trim() || '01';
+      const url = new URL(window.location.href);
+      url.searchParams.set('table', t);
+      document.getElementById('qr-url-preview').textContent = url.toString();
+      if (window.QRCode) {
+        window.QRCode.toCanvas(qrCanvas, url.toString(), { width: 220, margin: 1 });
+      }
+    }
+
+    document.getElementById('open-qr-btn').addEventListener('click', () => {
+      updateQr();
+      qrBackdrop.classList.add('open');
+    });
+    document.getElementById('close-qr-btn').addEventListener('click', () => qrBackdrop.classList.remove('open'));
+    document.getElementById('qr-table-input').addEventListener('input', updateQr);
+    document.getElementById('download-qr-btn').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.download = `table-${document.getElementById('qr-table-input').value.trim() || '01'}-ar-menu.png`;
+      a.href = qrCanvas.toDataURL('image/png');
+      a.click();
+    });
+
+    // Boot
+    renderCategories();
+    renderMenu();
+  </script>
+</body>
+</html>
+
+How to Upgrade to True Photorealistic 3D Scans of Your Real Dishes
+
+1.  Scan each real plated dish at your restaurant using a LiDAR/photogrammetry
+    app (such as Polycam, KIRI Engine, or Luma AI) or model it in Blender using
+    studio textures.
+2.  Export two files per dish scaled in meters (for example, a 30 cm pizza must
+    have a bounding diameter of 0.30 units in Blender/export, with its bottom
+    resting at Y = 0):
+      - dish-name.glb (for Web, Android WebXR, and Google Scene Viewer)
+      - dish-name.usdz (for Apple iOS Quick Look — <model-viewer> v4.4.0 can
+        also auto-convert .glb to Quick Look, though a pre-baked .usdz is faster
+        and preserves materials cleanly)
+3.  Host the .glb, .usdz, and food photography on a CORS-enabled CDN (e.g.,
+    Cloudflare R2, AWS S3, or Vercel public folder).
+4.  Open "Admin / Size" in the top right, paste the URLs for each dish, and
+    verify Width / Ø (cm), Depth (cm), and Height (cm).
+
+Next Step
+
+Please attach your restaurant menu image (or paste the dishes, prices,
+descriptions, Veg/Non-Veg markers, and approximate plate/glass sizes) and I will
+customize the menu catalog, pricing currency, visual branding, and dish
+proportions directly to your restaurant.
